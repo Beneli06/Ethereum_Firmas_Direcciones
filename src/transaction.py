@@ -195,13 +195,15 @@ class SignedEIP1559Transaction:
 def sign_transaction(
     tx: EIP1559Transaction,
     private_key: Union[bytes, str, int],
+    *,
+    use_jacobian: bool = False,
 ) -> SignedEIP1559Transaction:
     """Firma una transacción EIP-1559 usando RFC 6979 + EIP-2 y serializa el raw_transaction."""
     priv_bytes = parse_private_key(private_key)
     d = int.from_bytes(priv_bytes, "big")
 
     sighash = tx.signing_hash()
-    v, r, s = ecdsa_sign(sighash, d)
+    v, r, s = ecdsa_sign(sighash, d, use_jacobian=use_jacobian)
 
     signed_fields = tx.to_rlp_list() + [v, r, s]
     raw_tx = EIP1559_PREFIX + rlp_encode(signed_fields)
@@ -315,17 +317,23 @@ def decode_signed_transaction(raw_tx: Union[bytes, str]) -> SignedEIP1559Transac
     )
 
 
-def recover_sender(raw_tx: Union[bytes, str]) -> str:
+def recover_sender(
+    raw_tx: Union[bytes, str],
+    *,
+    use_jacobian: bool = False,
+) -> str:
     """Recupera la dirección EIP-55 del remitente sin campo 'from' usando ecrecover."""
     signed = decode_signed_transaction(raw_tx)
     sighash = signed.transaction.signing_hash()
-    q_point = ecrecover(sighash, signed.v, signed.r, signed.s)
+    q_point = ecrecover(sighash, signed.v, signed.r, signed.s, use_jacobian=use_jacobian)
     return public_key_point_to_address(q_point)
 
 
 def verify_transaction(
     raw_tx: Union[bytes, str],
     expected_sender: Optional[str] = None,
+    *,
+    use_jacobian: bool = False,
 ) -> Tuple[bool, Optional[str]]:
     """Verifica una transacción EIP-1559 mediante ecrecover + ecdsa_verify directo.
 
@@ -334,8 +342,8 @@ def verify_transaction(
     try:
         signed = decode_signed_transaction(raw_tx)
         sighash = signed.transaction.signing_hash()
-        q_point = ecrecover(sighash, signed.v, signed.r, signed.s)
-        if not ecdsa_verify(sighash, signed.r, signed.s, q_point):
+        q_point = ecrecover(sighash, signed.v, signed.r, signed.s, use_jacobian=use_jacobian)
+        if not ecdsa_verify(sighash, signed.r, signed.s, q_point, use_jacobian=use_jacobian):
             return False, None
         recovered_sender = public_key_point_to_address(q_point)
     except (ValueError, TypeError):

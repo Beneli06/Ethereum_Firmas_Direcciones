@@ -17,7 +17,7 @@ from typing import Tuple, Union
 
 from Crypto.Hash import keccak
 
-from src.secp256k1 import G, N, is_on_curve, scalar_mult
+from src.secp256k1 import G, N, is_on_curve, scalar_mult, scalar_mult_jacobian
 
 
 def keccak256(data: bytes) -> bytes:
@@ -91,11 +91,15 @@ def public_key_bytes_to_point(public_key: bytes) -> Tuple[int, int]:
     return point
 
 
-def private_key_to_public_key(private_key: Union[bytes, str, int]) -> bytes:
+def private_key_to_public_key(
+    private_key: Union[bytes, str, int],
+    *,
+    use_jacobian: bool = False,
+) -> bytes:
     """Deriva la clave pública de 64 bytes (x || y, sin prefijo 0x04) desde la clave privada."""
     priv_bytes = parse_private_key(private_key)
     d = int.from_bytes(priv_bytes, "big")
-    point = scalar_mult(d, G)
+    point = scalar_mult_jacobian(d, G) if use_jacobian else scalar_mult(d, G)
     if point is None:
         raise RuntimeError("Multiplicación escalar inesperada resultó en punto en el infinito.")
     return public_key_point_to_bytes(point)
@@ -167,10 +171,15 @@ class EthereumAccount:
         return "0x" + self.public_key.hex()
 
     @classmethod
-    def from_private_key(cls, private_key: Union[bytes, str, int]) -> "EthereumAccount":
+    def from_private_key(
+        cls,
+        private_key: Union[bytes, str, int],
+        *,
+        use_jacobian: bool = False,
+    ) -> "EthereumAccount":
         priv_bytes = parse_private_key(private_key)
         d = int.from_bytes(priv_bytes, "big")
-        point = scalar_mult(d, G)
+        point = scalar_mult_jacobian(d, G) if use_jacobian else scalar_mult(d, G)
         if point is None:
             raise RuntimeError("Clave pública inválida.")
         pub_bytes = public_key_point_to_bytes(point)
