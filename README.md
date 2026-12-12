@@ -38,7 +38,7 @@ Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python pu
 
 ```text
 .
-├── requirements.txt             # pycryptodome, eth-account, pytest
+├── requirements.txt             # pycryptodome, eth-account, eth-keys, pytest
 ├── pytest.ini                   # Configuración de pytest (pythonpath = .)
 ├── README.md                    # Documentación, discusión técnica y limitaciones
 ├── main.py                      # Demo paso a paso, ataques, benchmark y --sepolia
@@ -99,7 +99,7 @@ En ECDSA, $s \equiv k^{-1}(z + r \cdot d) \pmod n$. Si un firmante reutiliza el 
 Como el punto opuesto $-R = (R_x, -R_y \bmod p)$ tiene la misma coordenada $x$, dada cualquier firma válida $(v, r, s)$ un tercero sin la clave privada puede fabricar $(v \oplus 1, r, n - s)$ que sigue satisfaciendo la ecuación ECDSA clásica y altera el `tx_hash = Keccak-256(raw_tx)`. **EIP-2** impone la restricción canónica $s \le \lfloor n / 2 \rfloor$, eliminando la ambigüedad.
 
 ### 4. Optimización algebraica: coordenadas afines vs. jacobianas
-En coordenadas afines $(x, y)$, cada suma y cada doblado de puntos requiere un inverso modular (`pow(..., -1, P)`), acumulando ~384 inversiones por multiplicación escalar de 256 bits. Al trasladar la aritmética a **coordenadas jacobianas** $(X, Y, Z)$ con $x = X/Z^2$, $y = Y/Z^3$, todas las operaciones del bucle usan únicamente sumas y multiplicaciones modulares, reservando **un único inverso modular al final** (`from_jacobian`). El benchmark de `main.py` reporta además el backend activo en `eth-account` (`NativeECCBackend` en Python con coordenadas jacobianas o `CoinCurveBackend` en C/`libsecp256k1` si está instalado).
+En coordenadas afines $(x, y)$, cada suma y cada doblado de puntos requiere un inverso modular (`pow(..., -1, P)`), acumulando ~384 inversiones por multiplicación escalar de 256 bits. Al trasladar la aritmética a **coordenadas jacobianas** $(X, Y, Z)$ con $x = X/Z^2$, $y = Y/Z^3$, todas las operaciones del bucle usan únicamente sumas y multiplicaciones modulares, reservando **un único inverso modular al final** (`from_jacobian`). El benchmark de `main.py` reporta el mínimo de varias repeticiones (`timeit.repeat`) e indica el backend activo en `eth-account` (`NativeECCBackend` en Python con coordenadas jacobianas o `CoinCurveECCBackend` en C/`libsecp256k1` si está instalado).
 
 ### 5. Ausencia del campo `from` e interoperabilidad real
 Una transacción firmada de Ethereum no incluye el remitente: cada nodo recupera $Q = r^{-1}(s \cdot R - z \cdot G)$ mediante `ecrecover` y deriva `from` con `Keccak-256(Q)[-20:]`. El módulo `src/sepolia_rpc.py` confirma esta interoperabilidad sobre transacciones reales emitidas por clientes externos en Sepolia.
@@ -117,4 +117,4 @@ Una transacción firmada de Ethereum no incluye el remitente: cada nodo recupera
 4. **Manejo de claves en memoria:**
    En Python los objetos `bytes` e `int` son inmutables y su ciclo de vida depende del recolector de basura; no existe borrado seguro (*memory zeroization*) de claves privadas tras firmar.
 5. **Rendimiento de `src/keccak.py`:**
-   La esponja `Keccak-f[1600]` en Python puro existe con fines demostrativos y de auditoría contra `pycryptodome`; por rendimiento, `src/account.py` y `src/transaction.py` mantienen `pycryptodome` (implementado en C) para el hashing en el flujo principal.
+   La esponja `Keccak-f[1600]` en Python puro existe con fines demostrativos y de auditoría contra `pycryptodome`; por rendimiento (un hash puro tarda del orden de ~0.3–0.4 ms con 64 B y ~0.8–1.2 ms con 300 B, comparable a una multiplicación escalar jacobiana), `src/account.py` y `src/transaction.py` mantienen `pycryptodome` (implementado en C) en el flujo principal.

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import time
-from typing import List
+import timeit
+from typing import Callable, List, TypeVar
 
 import eth_keys
 from eth_account import Account
@@ -45,6 +45,21 @@ def _get_lib_raw_tx(lib_signed: object) -> bytes:
 
 def _get_eth_keys_backend_name() -> str:
     return type(eth_keys.keys.backend).__name__
+
+
+T = TypeVar("T")
+
+
+def _bench_min_ms(fn: Callable[[], T], *, repeats: int = 5) -> tuple[float, T]:
+    """Ejecuta fn varias veces con timeit.repeat y devuelve (mínimo_en_ms, último_resultado)."""
+    last_result: List[T] = []
+
+    def _wrapped() -> None:
+        last_result.clear()
+        last_result.append(fn())
+
+    timings = timeit.repeat(_wrapped, repeat=repeats, number=1)
+    return min(timings) * 1000.0, last_result[0]
 
 
 def run_demo(*, run_sepolia: bool = False) -> None:
@@ -164,6 +179,7 @@ def run_demo(*, run_sepolia: bool = False) -> None:
     _banner(f"PASO 5 — Benchmark comparativo (Afín vs Jacobiano vs eth-account [{backend_name}])")
 
     iterations = 15
+    repeats = 5
     keys: List[bytes] = [generate_private_key() for _ in range(iterations)]
     sample_txs = [
         EIP1559Transaction(
@@ -178,49 +194,52 @@ def run_demo(*, run_sepolia: bool = False) -> None:
         for i in range(iterations)
     ]
 
-    # 5A. Derivación de cuentas
-    t0 = time.perf_counter()
-    aff_addrs = [EthereumAccount.from_private_key(k, use_jacobian=False).address for k in keys]
-    aff_acc_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    jac_addrs = [EthereumAccount.from_private_key(k, use_jacobian=True).address for k in keys]
-    jac_acc_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    lib_addrs = [Account.from_key(k).address for k in keys]
-    lib_acc_ms = (time.perf_counter() - t0) * 1000
+    # 5A. Derivación de cuentas (mínimo de `repeats` repeticiones con timeit)
+    aff_acc_ms, aff_addrs = _bench_min_ms(
+        lambda: [EthereumAccount.from_private_key(k, use_jacobian=False).address for k in keys],
+        repeats=repeats,
+    )
+    jac_acc_ms, jac_addrs = _bench_min_ms(
+        lambda: [EthereumAccount.from_private_key(k, use_jacobian=True).address for k in keys],
+        repeats=repeats,
+    )
+    lib_acc_ms, lib_addrs = _bench_min_ms(
+        lambda: [Account.from_key(k).address for k in keys],
+        repeats=repeats,
+    )
 
     # 5B. Firma EIP-1559 + RLP
-    t0 = time.perf_counter()
-    aff_sigs = [sign_transaction(t, k, use_jacobian=False) for t, k in zip(sample_txs, keys)]
-    aff_sign_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    jac_sigs = [sign_transaction(t, k, use_jacobian=True) for t, k in zip(sample_txs, keys)]
-    jac_sign_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    lib_sigs = [
-        Account.sign_transaction(t.to_eth_account_dict(), k)
-        for t, k in zip(sample_txs, keys)
-    ]
-    lib_sign_ms = (time.perf_counter() - t0) * 1000
+    aff_sign_ms, aff_sigs = _bench_min_ms(
+        lambda: [sign_transaction(t, k, use_jacobian=False) for t, k in zip(sample_txs, keys)],
+        repeats=repeats,
+    )
+    jac_sign_ms, jac_sigs = _bench_min_ms(
+        lambda: [sign_transaction(t, k, use_jacobian=True) for t, k in zip(sample_txs, keys)],
+        repeats=repeats,
+    )
+    lib_sign_ms, lib_sigs = _bench_min_ms(
+        lambda: [
+            Account.sign_transaction(t.to_eth_account_dict(), k)
+            for t, k in zip(sample_txs, keys)
+        ],
+        repeats=repeats,
+    )
 
     # 5C. Recuperación (ecrecover)
     raw_txs = [s.raw_transaction for s in jac_sigs]
 
-    t0 = time.perf_counter()
-    aff_rec = [recover_sender(r, use_jacobian=False) for r in raw_txs]
-    aff_rec_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    jac_rec = [recover_sender(r, use_jacobian=True) for r in raw_txs]
-    jac_rec_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    lib_rec = [Account.recover_transaction(r) for r in raw_txs]
-    lib_rec_ms = (time.perf_counter() - t0) * 1000
+    aff_rec_ms, aff_rec = _bench_min_ms(
+        lambda: [recover_sender(r, use_jacobian=False) for r in raw_txs],
+        repeats=repeats,
+    )
+    jac_rec_ms, jac_rec = _bench_min_ms(
+        lambda: [recover_sender(r, use_jacobian=True) for r in raw_txs],
+        repeats=repeats,
+    )
+    lib_rec_ms, lib_rec = _bench_min_ms(
+        lambda: [Account.recover_transaction(r) for r in raw_txs],
+        repeats=repeats,
+    )
 
     acc_match = all(a == b == c for a, b, c in zip(aff_addrs, jac_addrs, lib_addrs))
     sign_match = all(
@@ -230,7 +249,10 @@ def run_demo(*, run_sepolia: bool = False) -> None:
     )
     rec_match = all(a == j == l == orig for a, j, l, orig in zip(aff_rec, jac_rec, lib_rec, jac_addrs))
 
-    print(f"Iteraciones: {iterations} cuentas y {iterations} transacciones EIP-1559")
+    print(
+        f"Muestra: {iterations} cuentas y {iterations} transacciones EIP-1559 "
+        f"(mínimo de {repeats} repeticiones con timeit)"
+    )
     print(f"Backend activo de eth-account (eth-keys): {backend_name}\n")
     print(
         f"{'Operación':<22} | {'Py Afín':>10} | {'Py Jacob.':>10} | "
@@ -250,24 +272,27 @@ def run_demo(*, run_sepolia: bool = False) -> None:
         f"{lib_rec_ms:>7.2f} ms | {aff_rec_ms / max(jac_rec_ms, 1e-6):>7.2f}x | {_check_mark(rec_match):>9}"
     )
 
-    # 5D. Benchmark Keccak-256 propio (Python) vs pycryptodome (C)
-    hash_iters = 200
-    payload_64b = our_account.public_key
-
-    t0 = time.perf_counter()
-    pure_digests = [keccak256_pure(payload_64b) for _ in range(hash_iters)]
-    pure_k_ms = (time.perf_counter() - t0) * 1000
-
-    t0 = time.perf_counter()
-    c_digests = [keccak256(payload_64b) for _ in range(hash_iters)]
-    c_k_ms = (time.perf_counter() - t0) * 1000
-
-    k_match = pure_digests[0] == c_digests[0]
-    print("\nHashing Keccak-256 (200 iteraciones sobre clave pública de 64B):")
-    print(
-        f"  Keccak propio (Python): {pure_k_ms:.2f} ms | pycryptodome (C): {c_k_ms:.2f} ms | "
-        f"Ratio: {pure_k_ms / max(c_k_ms, 1e-6):.1f}x | [{_check_mark(k_match)}]"
-    )
+    # 5D. Benchmark Keccak-256 propio (Python) vs pycryptodome (C) para 64 B y 300 B
+    hash_iters = 100
+    print(f"\nHashing Keccak-256 (mínimo de {repeats} repeticiones, {hash_iters} hashes por corrida):")
+    for label, sample_bytes in (
+        ("64 B (1 bloque, clave pública)", our_account.public_key),
+        ("300 B (3 bloques, tx con data)", our_account.public_key * 4 + b"\xab" * 44),
+    ):
+        pure_k_ms, pure_dig = _bench_min_ms(
+            lambda b=sample_bytes: [keccak256_pure(b) for _ in range(hash_iters)][-1],
+            repeats=repeats,
+        )
+        c_k_ms, c_dig = _bench_min_ms(
+            lambda b=sample_bytes: [keccak256(b) for _ in range(hash_iters)][-1],
+            repeats=repeats,
+        )
+        per_hash_pure = pure_k_ms / hash_iters
+        print(
+            f"  {label:<31}: propio={pure_k_ms:>6.2f} ms ({per_hash_pure:.2f} ms/hash) | "
+            f"pycryptodome={c_k_ms:>5.2f} ms | Ratio={pure_k_ms / max(c_k_ms, 1e-6):>5.1f}x | "
+            f"[{_check_mark(pure_dig == c_dig)}]"
+        )
 
     # ------------------------------------------------------------------
     # PASO 6 (opcional): Auditoría forense en vivo de un bloque Sepolia
