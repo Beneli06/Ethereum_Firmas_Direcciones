@@ -1,10 +1,10 @@
-"""Batería de pruebas automatizadas: secp256k1, Keccak-256, RLP, EIP-1559, ataques y Sepolia."""
+"""Batería de pruebas automatizadas: secp256k1, Keccak-256, RLP, EIP-1559 y ataques ECDSA."""
 
 from __future__ import annotations
 
 import hashlib
 import secrets
-from typing import Any, Dict, List
+from typing import List
 
 import pytest
 from eth_account import Account
@@ -46,7 +46,6 @@ from src.secp256k1 import (
     scalar_mult_jacobian,
     to_jacobian,
 )
-from src.sepolia_rpc import SEPOLIA_CHAIN_ID, audit_block
 from src.transaction import (
     EIP1559Transaction,
     decode_signed_transaction,
@@ -387,7 +386,7 @@ def test_attack_malleability_and_eip2_defense() -> None:
     recipient = EthereumAccount.generate()
 
     tx = EIP1559Transaction(
-        chain_id=SEPOLIA_CHAIN_ID,
+        chain_id=11155111,
         nonce=3,
         max_priority_fee_per_gas=1_000_000_000,
         max_fee_per_gas=20_000_000_000,
@@ -423,77 +422,3 @@ def test_attack_malleability_and_eip2_defense() -> None:
     )
     assert valid is False
     assert recovered is None
-
-
-# ======================================================================
-# 6. Pruebas offline del auditor forense de bloques Sepolia (JSON-RPC)
-# ======================================================================
-
-
-def test_sepolia_block_audit_offline_fixture() -> None:
-    """Simula un bloque JSON-RPC de Sepolia firmado por eth-account y lo audita con nuestro código."""
-    rpc_txs: List[Dict[str, Any]] = [
-        # Transacción Tipo 0 (legacy): el auditor EIP-1559 debe omitirla sin fallar
-        {"type": "0x0", "hash": "0x" + "11" * 32, "from": "0x" + "22" * 20},
-    ]
-
-    for i in range(3):
-        sender_priv = generate_private_key()
-        sender_addr = Account.from_key(sender_priv).address
-        to_addr = EthereumAccount.generate().address if i != 2 else None
-        data_bytes = b"" if i == 0 else b"\xa9\x05\x9c\xbb" + secrets.token_bytes(32)
-        al = (
-            [{"address": EthereumAccount.generate().address, "storageKeys": ["0x" + secrets.token_bytes(32).hex()]}]
-            if i == 1
-            else []
-        )
-
-        tx_dict: Dict[str, Any] = {
-            "type": 2,
-            "chainId": SEPOLIA_CHAIN_ID,
-            "nonce": i,
-            "maxPriorityFeePerGas": 1_000_000_000,
-            "maxFeePerGas": 25_000_000_000,
-            "gas": 50_000,
-            "value": i * 10**15,
-            "data": data_bytes,
-            "accessList": al,
-        }
-        if to_addr is not None:
-            tx_dict["to"] = to_addr
-
-        lib_signed = Account.sign_transaction(tx_dict, sender_priv)
-
-        rpc_txs.append(
-            {
-                "type": "0x2",
-                "chainId": hex(SEPOLIA_CHAIN_ID),
-                "nonce": hex(i),
-                "maxPriorityFeePerGas": hex(1_000_000_000),
-                "maxFeePerGas": hex(25_000_000_000),
-                "gas": hex(50_000),
-                "to": to_addr.lower() if to_addr is not None else None,
-                "value": hex(i * 10**15),
-                "input": "0x" + data_bytes.hex(),
-                "accessList": al,
-                "yParity": hex(lib_signed.v),
-                "v": hex(lib_signed.v),
-                "r": hex(lib_signed.r),
-                "s": hex(lib_signed.s),
-                "hash": "0x" + bytes(lib_signed.hash).hex(),
-                "from": sender_addr.lower(),
-            }
-        )
-
-    fake_block = {
-        "number": hex(7_500_000),
-        "hash": "0x" + "ab" * 32,
-        "transactions": rpc_txs,
-    }
-
-    report = audit_block(fake_block, max_txs=10)
-    assert report.block_number == 7_500_000
-    assert report.total_transactions == 4
-    assert report.eip1559_found == 3
-    assert len(report.results) == 3
-    assert report.all_passed is True

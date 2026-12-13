@@ -1,6 +1,6 @@
 # Ethereum — Variante A: Firmas, Direcciones y Transacciones EIP-1559
 
-Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python puro los pilares criptográficos de una cuenta y una transacción de Ethereum, los valida bit a bit contra la biblioteca estándar [`eth-account`](https://github.com/ethereum/eth-account), demuestra ataques clásicos sobre ECDSA y audita transacciones reales en la red de pruebas **Sepolia**.
+Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python puro los pilares criptográficos de una cuenta y una transacción de Ethereum, los valida bit a bit contra la biblioteca estándar [`eth-account`](https://github.com/ethereum/eth-account) y demuestra ataques clásicos sobre ECDSA de forma completamente local (*offline*, sin conexión a nodos externos ni a la red de pruebas Sepolia).
 
 ---
 
@@ -28,10 +28,6 @@ Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python pu
    - Recuperación completa de la clave privada $d$ a partir de dos firmas que reutilizan el mismo nonce $k$ (motivando **RFC 6979**).
    - Construcción de firmas maleadas $(v \oplus 1, r, n - s)$ que cambian `tx_hash` sin conocer $d$, y demostración de cómo **EIP-2** las bloquea.
 
-6. **Auditoría forense en vivo de bloques reales de Sepolia (`src/sepolia_rpc.py`):**
-   - Cliente JSON-RPC de solo lectura construido únicamente con `urllib` (sin `web3.py` ni claves/fondos).
-   - Descarga un bloque reciente de Sepolia, reconstruye `raw_transaction` con `src/rlp.py`, valida `Keccak-256(raw_tx) == tx["hash"]` y confirma con nuestro `ecrecover` que el remitente recuperado coincide con `tx["from"]` del nodo.
-
 ---
 
 ## Estructura del proyecto
@@ -41,7 +37,8 @@ Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python pu
 ├── requirements.txt             # pycryptodome, eth-account, eth-keys, pytest
 ├── pytest.ini                   # Configuración de pytest (pythonpath = .)
 ├── README.md                    # Documentación, discusión técnica y limitaciones
-├── main.py                      # Demo paso a paso, ataques, benchmark y --sepolia
+├── main.py                      # Demo paso a paso (cuenta, EIP-1559, ecrecover y comparativa 100 iters)
+├── benchmark.py                 # Benchmark timeit: Afín vs. Jacobiano vs. eth-account y Keccak-256
 ├── src/
 │   ├── __init__.py
 │   ├── secp256k1.py             # Afines + Jacobianas, RFC 6979 + EIP-2, verify, ecrecover
@@ -49,8 +46,7 @@ Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python pu
 │   ├── account.py               # Clave privada -> clave pública (64B) -> Keccak-256 -> EIP-55
 │   ├── rlp.py                   # Serialización y deserialización RLP canónica
 │   ├── transaction.py           # Ciclo completo de transacción EIP-1559 (Tipo 2)
-│   ├── attacks.py               # Demo de ataques: reutilización de k y maleabilidad EIP-2
-│   └── sepolia_rpc.py           # Auditor forense de solo lectura sobre bloques reales de Sepolia
+│   └── attacks.py               # Demo de ataques: reutilización de k y maleabilidad EIP-2
 └── tests/
     └── test_vs_eth_account.py   # Pruebas unitarias y comparación bit a bit contra eth-account
 ```
@@ -65,18 +61,15 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-- **Demo completa + ataques + benchmark (Afín vs. Jacobiano vs. `eth-account`):**
+- **Demo principal paso a paso (cuenta, firma EIP-1559, `ecrecover` y comparativa de 100 iteraciones):**
   ```bash
   python3 main.py
   ```
-- **Demo incluyendo auditoría en vivo de un bloque real de Sepolia:**
+- **Benchmark comparativo con `timeit.repeat` (Afín vs. Jacobiano vs. `eth-account`, backend activo y `Keccak-256` 64 B / 300 B):**
   ```bash
-  python3 main.py --sepolia
-  # o directamente:
-  python3 -m src.sepolia_rpc
-  # (opcional: SEPOLIA_RPC_URL="https://..." python3 -m src.sepolia_rpc)
+  python3 benchmark.py
   ```
-- **Ejecutar solo la demo de ataques ECDSA:**
+- **Demo de ataques ECDSA (reutilización de nonce `k` y maleabilidad EIP-2):**
   ```bash
   python3 -m src.attacks
   ```
@@ -99,10 +92,10 @@ En ECDSA, $s \equiv k^{-1}(z + r \cdot d) \pmod n$. Si un firmante reutiliza el 
 Como el punto opuesto $-R = (R_x, -R_y \bmod p)$ tiene la misma coordenada $x$, dada cualquier firma válida $(v, r, s)$ un tercero sin la clave privada puede fabricar $(v \oplus 1, r, n - s)$ que sigue satisfaciendo la ecuación ECDSA clásica y altera el `tx_hash = Keccak-256(raw_tx)`. **EIP-2** impone la restricción canónica $s \le \lfloor n / 2 \rfloor$, eliminando la ambigüedad.
 
 ### 4. Optimización algebraica: coordenadas afines vs. jacobianas
-En coordenadas afines $(x, y)$, cada suma y cada doblado de puntos requiere un inverso modular (`pow(..., -1, P)`), acumulando ~384 inversiones por multiplicación escalar de 256 bits. Al trasladar la aritmética a **coordenadas jacobianas** $(X, Y, Z)$ con $x = X/Z^2$, $y = Y/Z^3$, todas las operaciones del bucle usan únicamente sumas y multiplicaciones modulares, reservando **un único inverso modular al final** (`from_jacobian`). El benchmark de `main.py` reporta el mínimo de varias repeticiones (`timeit.repeat`) e indica el backend activo en `eth-account` (`NativeECCBackend` en Python con coordenadas jacobianas o `CoinCurveECCBackend` en C/`libsecp256k1` si está instalado).
+En coordenadas afines $(x, y)$, cada suma y cada doblado de puntos requiere un inverso modular (`pow(..., -1, P)`), acumulando ~384 inversiones por multiplicación escalar de 256 bits. Al trasladar la aritmética a **coordenadas jacobianas** $(X, Y, Z)$ con $x = X/Z^2$, $y = Y/Z^3$, todas las operaciones del bucle usan únicamente sumas y multiplicaciones modulares, reservando **un único inverso modular al final** (`from_jacobian`). El script `benchmark.py` reporta el mínimo de varias repeticiones (`timeit.repeat`), indica el backend activo en `eth-account` (`NativeECCBackend` en Python con coordenadas jacobianas o `CoinCurveECCBackend` en C/`libsecp256k1` si está instalado) y compara `src/keccak.py` frente a `pycryptodome` con entradas de 64 B y 300 B.
 
-### 5. Ausencia del campo `from` e interoperabilidad real
-Una transacción firmada de Ethereum no incluye el remitente: cada nodo recupera $Q = r^{-1}(s \cdot R - z \cdot G)$ mediante `ecrecover` y deriva `from` con `Keccak-256(Q)[-20:]`. El módulo `src/sepolia_rpc.py` confirma esta interoperabilidad sobre transacciones reales emitidas por clientes externos en Sepolia.
+### 5. Ausencia del campo `from` y recuperación mediante `ecrecover`
+Una transacción firmada de Ethereum no incluye el remitente: cada nodo recupera $Q = r^{-1}(s \cdot R - z \cdot G)$ mediante `ecrecover` y deriva `from` con `Keccak-256(Q)[-20:]`. La equivalencia exacta frente a `Account.recover_transaction` de `eth-account` confirma la interoperabilidad del formato sin necesidad de enviar transacciones a una red externa.
 
 ---
 
@@ -118,3 +111,5 @@ Una transacción firmada de Ethereum no incluye el remitente: cada nodo recupera
    En Python los objetos `bytes` e `int` son inmutables y su ciclo de vida depende del recolector de basura; no existe borrado seguro (*memory zeroization*) de claves privadas tras firmar.
 5. **Rendimiento de `src/keccak.py`:**
    La esponja `Keccak-f[1600]` en Python puro existe con fines demostrativos y de auditoría contra `pycryptodome`; por rendimiento (un hash puro tarda del orden de ~0.3–0.4 ms con 64 B y ~0.8–1.2 ms con 300 B, comparable a una multiplicación escalar jacobiana), `src/account.py` y `src/transaction.py` mantienen `pycryptodome` (implementado en C) en el flujo principal.
+6. **Ejecución estrictamente local (sin conexión a Sepolia ni nodos RPC):**
+   El proyecto se limita intencionalmente a generación, firmado, verificación y validación bit a bit *offline* contra `eth-account`. Se descartó la interacción con la red de pruebas **Sepolia** (tanto el envío de transacciones como consultas JSON-RPC en vivo) para mantener el repositorio 100 % autocontenido, determinista y reproducible sin acceso a internet ni dependencias de red. El valor `chain_id = 11155111` usado en los ejemplos solo actúa como parámetro numérico de protocolo en el payload EIP-1559.
