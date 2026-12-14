@@ -98,18 +98,3 @@ En coordenadas afines $(x, y)$, cada suma y cada doblado de puntos requiere un i
 Una transacción firmada de Ethereum no incluye el remitente: cada nodo recupera $Q = r^{-1}(s \cdot R - z \cdot G)$ mediante `ecrecover` y deriva `from` con `Keccak-256(Q)[-20:]`. La equivalencia exacta frente a `Account.recover_transaction` de `eth-account` confirma la interoperabilidad del formato sin necesidad de enviar transacciones a una red externa.
 
 ---
-
-## Limitaciones y consideraciones de seguridad
-
-1. **No es una implementación de tiempo constante (vulnerable a canales laterales):**
-   Tanto `scalar_mult` (afín) como `scalar_mult_jacobian` usan un bucle `double-and-add` condicional sobre los bits de la clave privada $d$ y del nonce $k$, además de aritmética de enteros de precisión arbitraria de Python. Esto filtra información por tiempo de ejecución (*timing attacks*), patrones de caché y consumo energético. **Este código es estrictamente educativo y no debe usarse jamás para custodiar claves o fondos reales** (en producción deben usarse bibliotecas auditadas en tiempo constante como `libsecp256k1`).
-2. **Caso de desbordamiento $R_x = r + n$ no cubierto en `ecrecover`:**
-   En `secp256k1`, como $n < p$, existe una fracción minúscula de puntos con $n \le R_x < p$ (asociados a IDs de recuperación 2 y 3). Nuestra función `ecrecover` asume $x = r$ y no reconstruye $x = r + n$. Su probabilidad es $(p - n)/p \approx 2^{-128}$, y el propio protocolo de Ethereum en EIP-1559 no lo admite porque `y_parity` solo acepta valores en $\{0, 1\}$.
-3. **Cobertura de tipos de transacción:**
-   El módulo `src/transaction.py` implementa transacciones **EIP-1559 (Tipo 2)**. No implementa transacciones *legacy* pre-EIP-2718 (Tipo 0), EIP-2930 (Tipo 1) ni transacciones de *blobs* EIP-4844 (Tipo 3).
-4. **Manejo de claves en memoria:**
-   En Python los objetos `bytes` e `int` son inmutables y su ciclo de vida depende del recolector de basura; no existe borrado seguro (*memory zeroization*) de claves privadas tras firmar.
-5. **Rendimiento de `src/keccak.py`:**
-   La esponja `Keccak-f[1600]` en Python puro existe con fines demostrativos y de auditoría contra `pycryptodome`; por rendimiento (un hash puro tarda del orden de ~0.3–0.4 ms con 64 B y ~0.8–1.2 ms con 300 B, comparable a una multiplicación escalar jacobiana), `src/account.py` y `src/transaction.py` mantienen `pycryptodome` (implementado en C) en el flujo principal.
-6. **Ejecución estrictamente local (sin conexión a Sepolia ni nodos RPC):**
-   El proyecto se limita intencionalmente a generación, firmado, verificación y validación bit a bit *offline* contra `eth-account`. Se descartó la interacción con la red de pruebas **Sepolia** (tanto el envío de transacciones como consultas JSON-RPC en vivo) para mantener el repositorio 100 % autocontenido, determinista y reproducible sin acceso a internet ni dependencias de red. El valor `chain_id = 11155111` usado en los ejemplos solo actúa como parámetro numérico de protocolo en el payload EIP-1559.
