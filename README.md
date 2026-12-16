@@ -33,22 +33,26 @@ Proyecto de **Criptografía y Seguridad** que implementa desde cero en Python pu
 ## Estructura del proyecto
 
 ```text
-.
-├── requirements.txt             # pycryptodome, eth-account, eth-keys, pytest
-├── pytest.ini                   # Configuración de pytest (pythonpath = .)
-├── README.md                    # Documentación, discusión técnica y limitaciones
-├── main.py                      # Demo paso a paso (cuenta, EIP-1559, ecrecover y comparativa 100 iters)
-├── benchmark.py                 # Benchmark timeit: Afín vs. Jacobiano vs. eth-account y Keccak-256
+├── requirements.txt                                    # pycryptodome, eth-account, eth-keys, pytest
+├── pytest.ini                                          # Configuración de pytest (pythonpath = .)
+├── README.md                                           # Documentación, instalación y discusión técnica
+├── main.py                                             # Demo paso a paso (cuenta, EIP-1559, ecrecover y comparativa 100 iters)
+├── benchmark.py                                        # Benchmark timeit: Afín vs. Jacobiano vs. eth-account y Keccak-256
+├── Implementacion_Sepolia.py                           # Script complementario de pruebas en la testnet Sepolia
+├── Informe (Variante A).pdf                            # Informe del proyecto (Variante A)
+├── Informe Proyecto.pdf                                # Informe técnico de resultados y análisis
+├── Ethereum arquitectura y funcionamiento (2) (1).pdf  # Material/presentación sobre arquitectura y funcionamiento de Ethereum
+├── cripto ethereum.pdf                                 # Material/presentación sobre criptografía en Ethereum
 ├── src/
 │   ├── __init__.py
-│   ├── secp256k1.py             # Afines + Jacobianas, RFC 6979 + EIP-2, verify, ecrecover
-│   ├── keccak.py                # Esponja Keccak-f[1600] propia: Keccak-256 (0x01) y SHA3-256 (0x06)
-│   ├── account.py               # Clave privada -> clave pública (64B) -> Keccak-256 -> EIP-55
-│   ├── rlp.py                   # Serialización y deserialización RLP canónica
-│   ├── transaction.py           # Ciclo completo de transacción EIP-1559 (Tipo 2)
-│   └── attacks.py               # Demo de ataques: reutilización de k y maleabilidad EIP-2
+│   ├── secp256k1.py                                    # Afines + Jacobianas, RFC 6979 + EIP-2, verify, ecrecover
+│   ├── keccak.py                                       # Esponja Keccak-f[1600] propia: Keccak-256 (0x01) y SHA3-256 (0x06)
+│   ├── account.py                                      # Clave privada -> clave pública (64B) -> Keccak-256 -> EIP-55
+│   ├── rlp.py                                          # Serialización y deserialización RLP canónica
+│   ├── transaction.py                                  # Ciclo completo de transacción EIP-1559 (Tipo 2)
+│   └── attacks.py                                      # Demo de ataques: reutilización de k y maleabilidad EIP-2
 └── tests/
-    └── test_vs_eth_account.py   # Pruebas unitarias y comparación bit a bit contra eth-account
+    └── test_vs_eth_account.py                          # Pruebas unitarias y comparación bit a bit contra eth-account
 ```
 
 ---
